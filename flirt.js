@@ -188,6 +188,28 @@ const FLIRT = {
     [3, "Enlève une pièce de tes vêtements… avec l'aide de {o}."],
     [3, "Laisse {o} t'attacher les poignets avec sa ceinture ou un foulard jusqu'à ton prochain tour. Un mot de ta part et c'est détaché."],
   ],
+
+  // Sanctions (option à activer ensemble) : proposées quand on refuse un gage.
+  // {o} est celui ou celle qui « applique » la sanction. « Stop, on passe » reste toujours possible.
+  sanction: [
+    [1, "{o} te fait des chatouilles pendant 15 secondes. Interdit de te débattre."],
+    [1, "{o} choisit ton surnom pour le reste de la partie."],
+    [1, "Tu masses les épaules de {o} pendant une minute."],
+    [1, "Tu es au service de {o} jusqu'à la fin de la partie : boissons, coussins, tout."],
+    [1, "{o} te dessine un cœur sur la main au stylo. Il reste jusqu'à demain."],
+    [2, "{o} te donne une petite fessée."],
+    [2, "{o} te mordille l'oreille, et tu n'as pas le droit de bouger."],
+    [2, "Mains dans le dos : {o} t'embrasse dans le cou pendant 15 secondes."],
+    [2, "Jusqu'à ton prochain tour, tu embrasses {o} à chaque fois qu'il ou elle claque des doigts."],
+    [2, "{o} te bande les yeux jusqu'à ton prochain tour."],
+    [3, "{o} te donne une fessée sensuelle."],
+    [3, "{o} choisit un vêtement que tu enlèves."],
+    [3, "Mains attachées dans le dos (foulard ou ceinture) jusqu'à ton prochain tour."],
+    [3, "Pendant 2 tours, tu obéis à {o}, dans la limite de ce que tu acceptes."],
+    [3, "{o} a 30 secondes pour te faire frissonner où il ou elle veut. Tu ne bouges pas."],
+    [3, "{o} t'embrasse où il ou elle veut pendant une minute."],
+    [3, "Trois fessées sensuelles, au rythme que choisit {o}."],
+  ],
 };
 
 // Dé du flirt : un geste + un endroit + une durée, tirés au hasard selon le niveau.

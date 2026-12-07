@@ -84,7 +84,7 @@ section { margin-top: 26px; }
 .flirt .card[style*="twist"] .kind { color: #e8a0b4; }
 
 /* ---------- Dé du flirt ---------- */
-.flirt { --c-de: #7f1d1d; --c-gage: #4c0519; }
+.flirt { --c-de: #7f1d1d; --c-gage: #4c0519; --c-sanction: #831843; }
 .dice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .die { border: 2px solid rgba(255, 255, 255, .75); padding: 10px 8px; min-height: 84px; display: flex; flex-direction: column; justify-content: space-between; }
 .die small { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
