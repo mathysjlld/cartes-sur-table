@@ -73,6 +73,15 @@ section { margin-top: 26px; }
 .seg.small button { padding: 9px 4px; }
 .opt { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 10px; font-weight: 600; }
 
+/* ---------- Mode flirt ---------- */
+.flirt { --c-question: #9f1239; --c-action: #be123c; --c-vote: #86198f; --c-twist: #3b0a1e; }
+.seg.mode { margin-top: 22px; }
+.flirt .seg.mode button[aria-pressed="true"] { background: #9f1239; }
+.duo { display: flex; align-items: center; gap: 8px; }
+.duo .amp { font-family: var(--serif); font-size: 26px; color: #9f1239; flex: none; }
+.flirt .card[style*="twist"] { box-shadow: 6px 6px 0 #e8a0b4; }
+.flirt .card[style*="twist"] .kind { color: #e8a0b4; }
+
 .resume { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 12px; border: 2px solid var(--ink); background: var(--white); }
 .footer { margin-top: auto; padding-top: 26px; }
 

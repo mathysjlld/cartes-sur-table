@@ -13,6 +13,18 @@ const LEVELS = [
   { label: 'Piquant',    desc: 'On commence à se dévoiler.' },
   { label: 'Sans filtre', desc: 'Téléphones, ex, secrets. Rien d\'explicite.' },
 ];
+// Mode « À deux · Flirt » : mêmes mécaniques, autres cartes, passer est toujours gratuit.
+const FLIRT_CAT = {
+  question: { label: 'Question', desc: 'Confidences et souvenirs. +1 point' },
+  action:   { label: 'Action',   desc: 'Gestes, baisers, défis. +2 points' },
+  vote:     { label: 'Qui de nous deux', desc: 'Au 3, pointez l\'un de vous deux' },
+  twist:    { label: 'Twist',    desc: 'Des règles douces… ou pas' },
+};
+const LEVELS_FLIRT = [
+  { label: 'Doux',     desc: 'Romantique et complice.' },
+  { label: 'Complice', desc: 'Ça se rapproche…' },
+  { label: 'Brûlant',  desc: 'Sensuel, pour adultes consentants. Rien d\'explicite.' },
+];
 const STORE = 'cartes-sur-table-v1';
 const MAX_PLAYERS = 12;
 const DEMO = new URLSearchParams(location.search).has('demo'); // mode démo : jamais sauvegardé
@@ -22,7 +34,9 @@ function freshState() {
   return {
     screen: 'setup',
     players: [],
+    duo: ['', ''],
     settings: {
+      mode: 'soiree',
       cats: { question: true, action: true, debat: true, vote: true, twist: true },
       level: 1, jokers: 2, rounds: 10,
     },
@@ -33,7 +47,12 @@ function freshState() {
 function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE));
-    if (s && Array.isArray(s.players) && s.settings && s.settings.cats) return s;
+    if (s && Array.isArray(s.players) && s.settings && s.settings.cats) {
+      // Sauvegardes d'avant le mode flirt
+      if (!s.settings.mode) s.settings.mode = 'soiree';
+      if (!Array.isArray(s.duo) || s.duo.length !== 2) s.duo = ['', ''];
+      return s;
+    }
   } catch (e) { /* état corrompu : on repart de zéro */ }
   return freshState();
 }
@@ -97,13 +116,19 @@ const G = () => S.game;
 const cur = () => G().turn % G().players.length;
 const hasFx = (fx) => G().rules.some((r) => r.fx === fx);
 
+const isFlirt = (g) => (g || G()).settings.mode === 'flirt';
+const deckOf = (g) => (isFlirt(g) ? FLIRT : CARDS);
+const catInfo = (cat, flirt) => (flirt ? FLIRT_CAT[cat] : CAT[cat]);
+
 function addPoints(i, n) { G().players[i].score += n; }
 
 function availableCats(noTwist) {
   const g = G();
+  const flirt = isFlirt(g);
   return Object.keys(CAT).filter((c) =>
     g.settings.cats[c] &&
-    (c !== 'vote' || g.players.length >= 3) &&
+    (!flirt || FLIRT_CAT[c]) &&
+    (c !== 'vote' || flirt || g.players.length >= 3) &&
     (c !== 'twist' || (!noTwist && g.turn > 0 && g.rules.length < 2))
   );
 }
@@ -111,7 +136,7 @@ function availableCats(noTwist) {
 function takeFromDeck(cat) {
   const g = G();
   if (!g.decks[cat] || g.decks[cat].length === 0) {
-    const idx = CARDS[cat].map((c, i) => [c[0], i]).filter(([lvl]) => lvl <= g.settings.level).map(([, i]) => i);
+    const idx = deckOf(g)[cat].map((c, i) => [c[0], i]).filter(([lvl]) => lvl <= g.settings.level).map(([, i]) => i);
     g.decks[cat] = shuffle(idx);
   }
   return g.decks[cat].pop();
@@ -140,10 +165,11 @@ function endTurn() {
 }
 
 function startGame() {
+  const names = S.settings.mode === 'flirt' ? S.duo.map((n) => n.trim()) : S.players;
   S.game = {
     active: true,
     settings: JSON.parse(JSON.stringify(S.settings)),
-    players: S.players.map((name) => ({ name, score: 0, jokers: S.settings.jokers })),
+    players: names.map((name) => ({ name, score: 0, jokers: S.settings.jokers })),
     turn: 0, rules: [], decks: {}, card: null, lastCat: null,
   };
   drawCard(false);
@@ -160,6 +186,8 @@ function finish() {
 
 function passTurn() {
   const g = G(), c = cur(), p = g.players[c];
+  // En flirt, dire non ne coûte jamais rien : le consentement n'est pas un enjeu de points.
+  if (isFlirt(g)) { toast('Carte passée, sans souci'); return endTurn(); }
   if (hasFx('frozen')) return;
   if (hasFx('invert')) { addPoints(c, 1); toast(`${p.name} passe… et gagne 1 point`); }
   else if (p.jokers > 0) { p.jokers--; toast(`Joker utilisé — reste ${p.jokers}`); }
@@ -205,9 +233,26 @@ function fillPlain(text, card) {
 /* ----- Écran d'accueil ----- */
 function viewSetup() {
   const st = S.settings;
+  const flirt = st.mode === 'flirt';
   const n = S.players.length;
-  const playable = ['question', 'action', 'debat'].some((c) => st.cats[c]) || (st.cats.vote && n >= 3);
-  const canStart = n >= 2 && playable;
+  const levels = flirt ? LEVELS_FLIRT : LEVELS;
+  const playable = flirt
+    ? ['question', 'action', 'vote'].some((c) => st.cats[c])
+    : ['question', 'action', 'debat'].some((c) => st.cats[c]) || (st.cats.vote && n >= 3);
+  const canStart = (flirt || n >= 2) && playable;
+
+  // Mode flirt : les deux prénoms sont vérifiés au clic (les champs ne re-rendent pas l'écran pour garder le clavier ouvert)
+  function duoReady() {
+    const [a, b] = S.duo.map((x) => x.trim());
+    if (!a || !b) { toast('Entrez vos deux prénoms'); return false; }
+    if (a.toLowerCase() === b.toLowerCase()) { toast('Deux prénoms différents, svp'); return false; }
+    return true;
+  }
+  const duoField = (i, ph) => h('input', {
+    id: `duo-${i}`, class: 'name-field', type: 'text', placeholder: ph, maxlength: '20',
+    autocomplete: 'off', autocapitalize: 'words', enterkeyhint: i ? 'done' : 'next', value: S.duo[i],
+    oninput: (e) => { S.duo[i] = e.target.value.replace(/\s+/g, ' ').slice(0, 20); save(); },
+  });
 
   function addPlayer(ev) {
     ev.preventDefault();
@@ -228,13 +273,30 @@ function viewSetup() {
         h('button', { class: 'btn small primary', onclick: () => { S.screen = 'game'; go(); } }, 'Reprendre'))
     : null;
 
-  return h('main', { class: 'setup' },
+  const switchMode = (m) => {
+    if (st.mode === m) return;
+    st.mode = m;
+    if (m === 'soiree' && st.level > 3) st.level = 1;
+    go();
+  };
+
+  return h('main', { class: `setup${flirt ? ' flirt' : ''}` },
     h('header', { class: 'brand' },
       h('h1', null, 'Cartes', h('br'), 'sur table'),
-      h('p', null, 'Questions, actions, débats et votes. Le jeu de soirée qui va plus loin qu\'un action ou vérité.')),
+      h('p', null, flirt
+        ? 'Rien que vous deux. Questions, gestes et confidences, du plus doux au plus brûlant.'
+        : 'Questions, actions, débats et votes. Le jeu de soirée qui va plus loin qu\'un action ou vérité.')),
     resume,
 
-    h('section', null,
+    h('div', { class: 'seg mode' },
+      h('button', { 'aria-pressed': String(!flirt), onclick: () => switchMode('soiree') }, 'Soirée'),
+      h('button', { 'aria-pressed': String(flirt), onclick: () => switchMode('flirt') }, 'À deux · Flirt')),
+
+    flirt ? h('section', null,
+      h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Vous deux')),
+      h('div', { class: 'duo' }, duoField(0, 'Ton prénom'), h('span', { class: 'amp' }, '&'), duoField(1, 'Son prénom')),
+      h('p', { class: 'hint' }, 'Passer une carte est toujours gratuit. On ne fait que ce dont on a envie tous les deux.'))
+    : h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Joueurs'), h('span', { class: 'count' }, `${n}`)),
       h('form', { class: 'row', onsubmit: addPlayer },
         h('input', { id: 'name-input', class: 'name-field', type: 'text', placeholder: 'Prénom', maxlength: '20', autocomplete: 'off', autocapitalize: 'words', enterkeyhint: 'done' }),
@@ -246,7 +308,7 @@ function viewSetup() {
 
     h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Cartes')),
-      Object.entries(CAT).map(([k, c]) =>
+      Object.entries(flirt ? FLIRT_CAT : CAT).map(([k, c]) =>
         h('button', { class: 'toggle', style: `--cat: var(--c-${k})`, 'aria-pressed': String(!!st.cats[k]),
             onclick: () => { st.cats[k] = !st.cats[k]; go(); } },
           h('span', { class: 'bar' }),
@@ -255,27 +317,28 @@ function viewSetup() {
 
     h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Intensité')),
-      h('div', { class: 'seg' }, LEVELS.map((l, i) =>
+      h('div', { class: 'seg' }, levels.map((l, i) =>
         h('button', { 'aria-pressed': String(st.level === i + 1), onclick: () => { st.level = i + 1; go(); } }, l.label))),
-      h('p', { class: 'hint' }, LEVELS[st.level - 1].desc)),
+      h('p', { class: 'hint' }, levels[st.level - 1].desc)),
 
     h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Partie')),
-      h('div', { class: 'opt' }, h('span', null, 'Jokers par joueur'),
+      flirt ? null : h('div', { class: 'opt' }, h('span', null, 'Jokers par joueur'),
         h('div', { class: 'seg small' }, [0, 1, 2, 3].map((v) =>
           h('button', { 'aria-pressed': String(st.jokers === v), onclick: () => { st.jokers = v; go(); } }, String(v))))),
       h('div', { class: 'opt' }, h('span', null, 'Tours de table'),
         h('div', { class: 'seg small' }, [[5, '5'], [10, '10'], [0, '∞']].map(([v, l]) =>
           h('button', { 'aria-pressed': String(st.rounds === v), onclick: () => { st.rounds = v; go(); } }, l)))),
-      h('p', { class: 'hint' }, 'Un joker permet de passer sans perdre de point. Sans joker, passer coûte 1 point.')),
+      flirt ? null : h('p', { class: 'hint' }, 'Un joker permet de passer sans perdre de point. Sans joker, passer coûte 1 point.')),
 
     h('footer', { class: 'footer' },
       h('button', { class: 'btn primary big', disabled: !canStart,
         onclick: () => {
+          if (flirt && !duoReady()) return;
           if (S.game && S.game.active && !confirm('Une partie est en cours. En lancer une nouvelle ?')) return;
           startGame();
         } }, 'Distribuer les cartes'),
-      !canStart ? h('p', { class: 'hint center' }, n < 2 ? 'Il faut au moins 2 joueurs.' : 'Activez au moins une catégorie jouable.') : null));
+      !canStart ? h('p', { class: 'hint center' }, !flirt && n < 2 ? 'Il faut au moins 2 joueurs.' : 'Activez au moins une catégorie jouable.') : null));
 }
 
 /* ----- Écran de jeu ----- */
@@ -285,7 +348,8 @@ function viewGame() {
   const c = cur();
   const me = g.players[c];
   const n = g.players.length;
-  const data = CARDS[card.cat][card.idx];
+  const flirt = isFlirt(g);
+  const data = deckOf(g)[card.cat][card.idx];
   const round = Math.floor(g.turn / n) + 1;
 
   const top = h('div', { class: 'top' },
@@ -307,6 +371,7 @@ function viewGame() {
 
   let body, actions;
   const pass = () => {
+    if (flirt) return h('button', { class: 'btn', onclick: passTurn }, 'Passer');
     if (hasFx('frozen')) return h('button', { class: 'btn', disabled: true }, 'Jokers gelés');
     let label;
     if (hasFx('invert')) label = 'Passer (+1)';
@@ -364,12 +429,14 @@ function viewGame() {
     body = [h('p', { class: 'text' }, data[1])];
     if (g.step === 'voted') {
       const chosen = g.players[g.pick];
-      body.push(h('p', { class: 'verdict' }, h('strong', null, chosen.name), ' est désigné·e. 30 secondes pour se justifier !'));
+      const other = g.players[g.pick === 0 ? 1 : 0];
+      body.push(h('p', { class: 'verdict' }, h('strong', null, chosen.name),
+        flirt ? ` est désigné·e. ${other.name} peut réclamer un baiser en gage.` : ' est désigné·e. 30 secondes pour se justifier !'));
       actions = h('button', { class: 'btn primary', onclick: endTurn }, 'Carte suivante');
     } else {
-      body.push(h('p', { class: 'kicker bottom' }, 'Au 3, tout le monde pointe quelqu\'un du doigt.'));
+      body.push(h('p', { class: 'kicker bottom' }, flirt ? 'Au 3, pointez l\'un de vous deux.' : 'Au 3, tout le monde pointe quelqu\'un du doigt.'));
       actions = h('div', null,
-        h('p', { class: 'ask' }, 'Qui a reçu le plus de votes ?'),
+        h('p', { class: 'ask' }, flirt ? 'Qui a été désigné ?' : 'Qui a reçu le plus de votes ?'),
         h('div', { class: 'grid' }, g.players.map((p, i) =>
           h('button', { class: 'btn', onclick: () => { g.step = 'voted'; g.pick = i; go(); } }, p.name))));
     }
@@ -389,10 +456,10 @@ function viewGame() {
     } }, 'Compris, on joue');
   }
 
-  return h('main', { class: 'game' },
+  return h('main', { class: `game${flirt ? ' flirt' : ''}` },
     top, rules,
     h('article', { class: `card${animate ? ' deal' : ''}`, style: `--cat: var(--c-${card.cat})` },
-      h('div', { class: 'kind' }, h('span', null, CAT[card.cat].label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
+      h('div', { class: 'kind' }, h('span', null, catInfo(card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
       body),
     h('div', { class: 'actions' }, actions));
 }
@@ -408,7 +475,7 @@ function viewScores() {
       order.map((i) => {
         const p = g.players[i];
         return h('div', { class: 'score-row' },
-          h('div', { class: 'n' }, p.name, h('small', null, `${p.jokers} joker${p.jokers > 1 ? 's' : ''}`)),
+          h('div', { class: 'n' }, p.name, isFlirt(g) ? null : h('small', null, `${p.jokers} joker${p.jokers > 1 ? 's' : ''}`)),
           h('button', { class: 'mini', 'aria-label': `Retirer un point à ${p.name}`, onclick: () => { p.score--; go(); } }, '−'),
           h('span', { class: 'pts' }, String(p.score)),
           h('button', { class: 'mini', 'aria-label': `Ajouter un point à ${p.name}`, onclick: () => { p.score++; go(); } }, '+'));
@@ -423,14 +490,14 @@ function viewEnd() {
   const ranked = [...g.players].sort((a, b) => b.score - a.score);
   const top = ranked[0].score;
   const winners = ranked.filter((p) => p.score === top).map((p) => p.name);
-  return h('main', { class: 'end' },
+  return h('main', { class: `end${isFlirt(g) ? ' flirt' : ''}` },
     h('div', { class: 'eyebrow' }, 'Fin de partie'),
     h('h1', null, winners.length > 1 ? 'Égalité !' : winners[0]),
     h('p', { class: 'muted' }, winners.length > 1 ? winners.join(' et ') + ` à ${top} points` : `remporte la partie avec ${top} point${Math.abs(top) > 1 ? 's' : ''}`),
     h('ol', { class: 'ranking' }, ranked.map((p) =>
       h('li', null, h('span', null, p.name), h('b', null, String(p.score))))),
     h('div', { class: 'footer' },
-      h('button', { class: 'btn primary big', onclick: () => { S.players = g.players.map((p) => p.name); startGame(); } }, 'Rejouer'),
+      h('button', { class: 'btn primary big', onclick: () => { S.settings.mode = g.settings.mode; startGame(); } }, 'Rejouer'),
       h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => { S.screen = 'setup'; go(); } }, 'Accueil')));
 }
 
@@ -441,13 +508,18 @@ function viewEnd() {
   if (!q.has('demo')) return;
   S = freshState();
   S.players = ['Mathys', 'Clara', 'Lucas', 'Inès'];
-  S.settings.level = 2;
+  S.duo = ['Mathys', 'Clara'];
+  S.settings.level = Number(q.get('level')) || 2;
+  if (q.get('mode') === 'flirt') S.settings.mode = 'flirt';
+  if (q.has('setup')) return;
   startGame();
+  const deck = deckOf(S.game);
   const cat = q.get('cat');
-  if (cat && CARDS[cat]) {
+  if (cat && deck[cat]) {
+    const lvl = S.settings.level;
+    const withName = deck[cat].findIndex((c) => c[0] === lvl && /\{o\}|\{p\}/.test(c[1]));
     S.game.card.cat = cat;
-    S.game.card.idx = CARDS[cat].findIndex((c) => /\{o\}|\{p\}/.test(c[1])) >= 0 && cat !== 'debat'
-      ? CARDS[cat].findIndex((c) => /\{o\}|\{p\}/.test(c[1])) : 0;
+    S.game.card.idx = withName >= 0 && cat !== 'debat' ? withName : Math.max(0, deck[cat].findIndex((c) => c[0] === lvl));
   }
   if (q.has('rule')) S.game.rules.push({ text: 'Les actions rapportent double.', left: 8, fx: 'double', pair: [0, 1] });
   if (q.has('scores')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); overlay = 'scores'; }
