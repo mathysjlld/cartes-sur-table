@@ -46,6 +46,7 @@ function freshState() {
       mode: 'soiree',
       cats: { question: true, action: true, debat: true, vote: true, de: true, twist: true },
       level: 1, jokers: 2, rounds: 10, gages: true,
+      penalites: { verre: false, sauce: false }, // en plus des −2 quand un gage est refusé (mode Soirée)
     },
     game: null,
   };
@@ -62,6 +63,7 @@ function loadState() {
       if (!s.seen || typeof s.seen !== 'object') s.seen = {};
       if (s.settings.cats.de === undefined) s.settings.cats.de = true;
       if (s.settings.gages === undefined) s.settings.gages = true;
+      if (!s.settings.penalites) s.settings.penalites = { verre: false, sauce: false };
       // Parties lancées avant les identifiants de cartes : on les abandonne proprement
       if (s.game && s.game.card && s.game.card.id === undefined) { s.game = null; s.screen = 'setup'; }
       return s;
@@ -245,7 +247,7 @@ function finish() {
 
 function passTurn() {
   const g = G(), c = cur(), p = g.players[c];
-  if (g.step === 'gage') return;
+  if (g.step === 'gage' || g.step === 'penalty') return;
   // En flirt, dire non ne coûte jamais rien : le consentement n'est pas un enjeu de points.
   // Le gage proposé est lui aussi refusable gratuitement.
   if (isFlirt(g)) {
@@ -425,10 +427,16 @@ function viewSetup() {
       h('div', { class: 'opt' }, h('span', null, 'Gages'),
         h('div', { class: 'seg small' }, [[true, 'Oui'], [false, 'Non']].map(([v, l]) =>
           h('button', { 'aria-pressed': String(st.gages === v), onclick: () => { st.gages = v; go(); } }, l)))),
+      !flirt && st.gages ? h('div', { class: 'opt' }, h('span', null, 'Gage refusé'),
+        h('div', { class: 'seg small wide' },
+          h('button', { 'aria-pressed': String(!!st.penalites.verre), onclick: () => { st.penalites.verre = !st.penalites.verre; go(); } }, '+ verre'),
+          h('button', { 'aria-pressed': String(!!st.penalites.sauce), onclick: () => { st.penalites.sauce = !st.penalites.sauce; go(); } }, '+ piment'))) : null,
       h('p', { class: 'hint' }, flirt
         ? (st.gages ? 'Après une carte passée, un gage est proposé : +1 si tu le fais, et tu peux toujours le passer aussi.' : 'Passer une carte est gratuit.')
         : (st.gages
-          ? 'Un joker permet de passer tranquille. Sans joker, passer = un gage. Le refuser coûte 2 points.'
+          ? 'Un joker permet de passer tranquille. Sans joker, passer = un gage. Le refuser coûte 2 points'
+            + (st.penalites.verre ? ', un verre (alcool ou pas)' : '')
+            + (st.penalites.sauce ? ', une cuillère de sauce pimentée' : '') + '.'
           : 'Un joker permet de passer sans perdre de point. Sans joker, passer coûte 1 point.'))),
 
     h('footer', { class: 'footer' },
@@ -467,7 +475,8 @@ function viewGame() {
           h('span', { class: 'left' }, ` (encore ${Math.ceil(r.left / n)} tour${Math.ceil(r.left / n) > 1 ? 's' : ''})`))))
     : null;
 
-  const dealKey = `${card.seq}${card.rerolled ? 'r' : ''}${g.step === 'gage' ? 'g' : ''}`;
+  const dealKey = `${card.seq}${card.rerolled ? 'r' : ''}${g.step === 'gage' ? 'g' : g.step === 'penalty' ? 'p' : ''}`;
+  const redCard = g.step === 'gage' || g.step === 'penalty';
   const animate = dealKey !== lastDealt;
   lastDealt = dealKey;
 
@@ -493,8 +502,25 @@ function viewGame() {
           h('button', { class: 'btn', onclick: () => { toast('Gage passé, sans souci'); endTurn(); } }, 'Passer aussi'),
           h('button', { class: 'btn primary', onclick: () => { addPoints(c, 1); toast(`+1 pour ${me.name}`); endTurn(); } }, 'Gage fait  +1'))
       : h('div', { class: 'split' },
-          h('button', { class: 'btn', onclick: () => { addPoints(c, -2); toast(`${me.name} refuse : −2 points`); endTurn(); } }, 'Refuser  −2'),
+          h('button', { class: 'btn', onclick: () => {
+            addPoints(c, -2);
+            const pen = g.settings.penalites || {};
+            if (pen.verre || pen.sauce) { g.step = 'penalty'; go(); }
+            else { toast(`${me.name} refuse : −2 points`); endTurn(); }
+          } }, 'Refuser  −2'),
           h('button', { class: 'btn primary', onclick: () => { toast('Gage relevé, respect'); endTurn(); } }, 'Gage fait'));
+  }
+
+  else if (g.step === 'penalty') {
+    const pen = g.settings.penalites || {};
+    body = [
+      h('p', { class: 'kicker' }, `${me.name} refuse le gage`),
+      h('ul', { class: 'penalty' },
+        h('li', null, '−2 points'),
+        pen.verre ? h('li', null, 'Un verre à boire', h('small', null, 'alcool ou pas, c\'est toi qui choisis')) : null,
+        pen.sauce ? h('li', null, 'Une cuillère à café de sauce pimentée') : null),
+    ];
+    actions = h('button', { class: 'btn primary', onclick: () => { toast('Pénalité payée'); endTurn(); } }, 'C\'est fait');
   }
 
   else if (card.cat !== 'de' && !data) {
@@ -616,8 +642,8 @@ function viewGame() {
 
   return h('main', { class: `game${flirt ? ' flirt' : ''}` },
     top, rules,
-    h('article', { class: `card${animate ? ' deal' : ''}`, style: `--cat: var(--c-${g.step === 'gage' ? 'gage' : card.cat})` },
-      h('div', { class: 'kind' }, h('span', null, catInfo(g.step === 'gage' ? 'gage' : card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
+    h('article', { class: `card${animate ? ' deal' : ''}`, style: `--cat: var(--c-${redCard ? 'gage' : card.cat})` },
+      h('div', { class: 'kind' }, h('span', null, g.step === 'penalty' ? 'Pénalité' : catInfo(redCard ? 'gage' : card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
       body),
     h('div', { class: 'actions' }, actions));
 }
@@ -758,6 +784,7 @@ function viewEnd() {
       { id: 'c2', mode: S.settings.mode, cat: 'action', lvl: 2, text: 'Imite {o} au réveil.' },
     ];
   }
+  if (q.has('pen')) S.settings.penalites = { verre: true, sauce: true };
   if (q.has('setup')) return;
   if (q.has('custom')) { S.screen = 'custom'; return; }
   startGame();
@@ -774,6 +801,10 @@ function viewEnd() {
     const all = pool(S.settings.mode, 'gage', S.settings.level).filter((c) => c.lvl === S.settings.level);
     S.game.gage = (all.find((c) => /\{o\}/.test(c.text)) || all[0]).id;
     S.game.step = 'gage';
+  }
+  if (q.has('penalty')) {
+    S.game.settings.penalites = { verre: true, sauce: true };
+    S.game.step = 'penalty';
   }
   if (q.has('rule')) S.game.rules.push({ text: 'Les actions rapportent double.', left: 8, fx: 'double', pair: [0, 1] });
   if (q.has('scores')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); overlay = 'scores'; }

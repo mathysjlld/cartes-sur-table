@@ -105,6 +105,12 @@ textarea.area { display: block; width: 100%; margin-top: 10px; resize: vertical;
 .mine .t small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
 .mine button { width: 36px; height: 36px; font-size: 22px; color: var(--muted); flex: none; }
 .hint.fresh b { color: var(--ink); }
+.seg.small.wide { width: 190px; }
+.seg button[aria-pressed="true"] + button[aria-pressed="true"] { border-left-color: var(--paper); }
+.penalty { list-style: none; margin: auto 0; padding: 14px 0; }
+.penalty li { font-family: var(--serif); font-size: 26px; line-height: 1.2; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, .4); }
+.penalty li:first-child { border-top: 0; }
+.penalty small { display: block; font-family: var(--sans); font-size: 14px; opacity: .85; margin-top: 2px; }
 .link { text-decoration: underline; text-underline-offset: 3px; font-weight: 700; color: var(--ink); font-size: 14px; }
 
 .resume { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 12px; border: 2px solid var(--ink); background: var(--white); }

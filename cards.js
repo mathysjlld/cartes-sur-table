@@ -295,6 +295,7 @@ const CARDS = {
     [2, "Imite chaque joueur pendant 10 secondes."],
     [2, "Deviens le serveur du groupe jusqu'à ton prochain tour."],
     [2, "Filme une vidéo ridicule choisie par le groupe. Elle reste dans la galerie de {o}."],
+    [2, "Un joueur qui porte une ceinture t'attache les poignets avec, jusqu'à ton prochain tour. Tu peux te détacher à tout moment."],
     [3, "Le groupe rédige un message que tu envoies à ton crush ou à ton ex."],
     [3, "Poste une story choisie par le groupe et laisse-la 2 h."],
     [3, "Donne ton téléphone déverrouillé au groupe pendant 1 minute."],

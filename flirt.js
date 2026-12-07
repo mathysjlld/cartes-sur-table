@@ -186,6 +186,7 @@ const FLIRT = {
     [3, "Jusqu'à ton prochain tour, tu obéis à {o}, dans la limite de ce que tu acceptes."],
     [3, "Danse pour {o} pendant une chanson entière, de la façon la plus séduisante possible."],
     [3, "Enlève une pièce de tes vêtements… avec l'aide de {o}."],
+    [3, "Laisse {o} t'attacher les poignets avec sa ceinture ou un foulard jusqu'à ton prochain tour. Un mot de ta part et c'est détaché."],
   ],
 };
 
