@@ -40,6 +40,8 @@ function freshState() {
     screen: 'setup',
     players: [],
     duo: ['', ''],
+    genders: {},      // mode Soirée : { prénom en minuscules: 'h' | 'f' }
+    duoG: ['', ''],   // mode À deux : genre des deux joueurs
     custom: [],   // cartes perso : { id, mode, cat, lvl, text }
     seen: {},     // cartes déjà tirées, d'une partie à l'autre : { 'soiree:question': [id, …] }
     settings: {
@@ -62,6 +64,8 @@ function loadState() {
       if (!s.settings.mode) s.settings.mode = 'soiree';
       if (!Array.isArray(s.duo) || s.duo.length !== 2) s.duo = ['', ''];
       if (!Array.isArray(s.custom)) s.custom = [];
+      if (!s.genders || typeof s.genders !== 'object') s.genders = {};
+      if (!Array.isArray(s.duoG) || s.duoG.length !== 2) s.duoG = ['', ''];
       if (!s.seen || typeof s.seen !== 'object') s.seen = {};
       if (s.settings.cats.de === undefined) s.settings.cats.de = true;
       if (s.settings.gages === undefined) s.settings.gages = true;
@@ -234,11 +238,13 @@ function endTurn() {
 }
 
 function startGame() {
-  const names = S.settings.mode === 'flirt' ? S.duo.map((n) => n.trim()) : S.players;
+  const flirtMode = S.settings.mode === 'flirt';
+  const names = flirtMode ? S.duo.map((n) => n.trim()) : S.players;
+  const genderOf = (name, i) => (flirtMode ? S.duoG[i] : S.genders[name.toLowerCase()]) || '';
   S.game = {
     active: true,
     settings: JSON.parse(JSON.stringify(S.settings)),
-    players: names.map((name) => ({ name, score: 0, jokers: S.settings.jokers, refus: 0 })),
+    players: names.map((name, i) => ({ name, g: genderOf(name, i), score: 0, jokers: S.settings.jokers, refus: 0 })),
     turn: 0, rules: [], decks: {}, card: null, lastCat: null, dettes: [],
   };
   drawCard(false);
@@ -300,9 +306,39 @@ function render() {
   if (overlay === 'scores' && S.screen === 'game') app.append(viewScores());
 }
 
+// Accorde le texte au genre des joueurs ('h' / 'f'). Genre inconnu : on garde la forme inclusive.
+//  - « il ou elle », « le ou la », « lui ou elle » → le joueur nommé juste avant ({p} ou {o}), sinon l'autre joueur
+//  - « tu l'as vu·e » → l'autre joueur ; les autres « ·e » (« embrassé·e », « seul·e »…) → celui qui joue (« tu »)
+function genderize(text, card) {
+  const g = G();
+  const gp = g.players[card.cur].g, gother = g.players[card.o].g;
+  const ref = (str, idx) => {
+    const before = str.slice(0, idx);
+    return before.lastIndexOf('{p}') > before.lastIndexOf('{o}') ? gp : gother;
+  };
+  const by = (re, fn) => { text = text.replace(re, (...a) => { const gg = ref(a[a.length - 1], a[a.length - 2]); return gg ? fn(gg, ...a) : a[0]; }); };
+
+  by(/([Ss]'|[Qq]u'|\b)([Ii])l ou elle\b/g, (gg, m, pre, I) => {
+    if (gg === 'h') return pre + I + 'l';
+    if (pre === 's\'' || pre === 'S\'') return (pre === 'S\'' ? 'Si' : 'si') + ' elle';
+    return pre + (pre ? 'elle' : I === 'I' ? 'Elle' : 'elle');
+  });
+  by(/\ble ou la\b/g, (gg) => (gg === 'h' ? 'le' : 'la'));
+  by(/\blui ou elle\b/g, (gg) => (gg === 'h' ? 'lui' : 'elle'));
+  by(/lui-même ou elle-même/g, (gg) => (gg === 'h' ? 'lui-même' : 'elle-même'));
+  if (gother) text = text.replace(/l'as vu·e/g, gother === 'h' ? 'l\'as vu' : 'l\'as vue');
+  if (gp) {
+    text = text.replace(/([A-Za-zÀ-ÿ]+)x·se\b/g, (m, base) => (gp === 'h' ? base + 'x' : base + 'se'));
+    text = text.replace(/([A-Za-zÀ-ÿ]+)·e\b/g, (m, base) => (gp === 'h' ? base : base + 'e'));
+  }
+  return text;
+}
+const accord = (g, masc, fem, incl) => (g === 'h' ? masc : g === 'f' ? fem : incl);
+
 // Remplace {p} et {o} par les prénoms, en gras.
 function fillText(text, card) {
   const g = G();
+  text = genderize(text, card);
   return text.split(/(\{p\}|\{o\})/).map((part) => {
     if (part === '{p}') return h('strong', null, g.players[card.cur].name);
     if (part === '{o}') return h('strong', null, g.players[card.o].name);
@@ -311,10 +347,13 @@ function fillText(text, card) {
 }
 function fillPlain(text, card) {
   const g = G();
+  text = genderize(text, card);
   return text.replace(/\{p\}/g, g.players[card.cur].name).replace(/\{o\}/g, g.players[card.o].name);
 }
 
 /* ----- Écran d'accueil ----- */
+let newPlayer = { name: '', g: '' }; // saisie en cours (survit aux re-rendus)
+
 function viewSetup() {
   const st = S.settings;
   const flirt = st.mode === 'flirt';
@@ -332,22 +371,35 @@ function viewSetup() {
     const [a, b] = S.duo.map((x) => x.trim());
     if (!a || !b) { toast('Entrez vos deux prénoms'); return false; }
     if (a.toLowerCase() === b.toLowerCase()) { toast('Deux prénoms différents, svp'); return false; }
+    if (!S.duoG[0] || !S.duoG[1]) { toast('Choisissez homme ou femme pour chacun'); return false; }
     return true;
   }
-  const duoField = (i, ph) => h('input', {
-    id: `duo-${i}`, class: 'name-field', type: 'text', placeholder: ph, maxlength: '20',
-    autocomplete: 'off', autocapitalize: 'words', enterkeyhint: i ? 'done' : 'next', value: S.duo[i],
-    oninput: (e) => { S.duo[i] = e.target.value.replace(/\s+/g, ' ').slice(0, 20); save(); },
-  });
+  const genderSeg = (value, set) => h('div', { class: 'seg gender' },
+    [['h', 'Homme'], ['f', 'Femme']].map(([v, l]) =>
+      h('button', { type: 'button', 'aria-pressed': String(value === v), onclick: () => { set(v); go(); } }, l)));
+  const duoCol = (i, ph) => h('div', { class: 'duo-col' },
+    h('input', {
+      id: `duo-${i}`, class: 'name-field', type: 'text', placeholder: ph, maxlength: '20',
+      autocomplete: 'off', autocapitalize: 'words', enterkeyhint: i ? 'done' : 'next', value: S.duo[i],
+      oninput: (e) => { S.duo[i] = e.target.value.replace(/\s+/g, ' ').slice(0, 20); save(); },
+    }),
+    genderSeg(S.duoG[i], (v) => { S.duoG[i] = v; }));
+
+  // Joueurs sans genre (ajoutés avant cette version) : à compléter avant de jouer
+  const missing = S.players.filter((p) => !S.genders[p.toLowerCase()]);
 
   function addPlayer(ev) {
     ev.preventDefault();
     const input = document.getElementById('name-input');
     const name = input.value.trim().replace(/\s+/g, ' ').slice(0, 20);
     if (!name) return;
+    if (!newPlayer.g) { toast('Homme ou femme ?'); return; }
     if (S.players.some((p) => p.toLowerCase() === name.toLowerCase())) { toast('Ce prénom est déjà pris'); return; }
     if (S.players.length >= MAX_PLAYERS) { toast(`${MAX_PLAYERS} joueurs maximum`); return; }
     S.players.push(name);
+    S.genders[name.toLowerCase()] = newPlayer.g;
+    newPlayer.name = '';
+    newPlayer.g = '';   // on redemande pour le joueur suivant
     go();
     document.getElementById('name-input').focus();
   }
@@ -380,16 +432,25 @@ function viewSetup() {
 
     flirt ? h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Vous deux')),
-      h('div', { class: 'duo' }, duoField(0, 'Ton prénom'), h('span', { class: 'amp' }, '&'), duoField(1, 'Son prénom')),
+      h('div', { class: 'duo' }, duoCol(0, 'Ton prénom'), h('span', { class: 'amp' }, '&'), duoCol(1, 'Son prénom')),
       h('p', { class: 'hint' }, 'Passer une carte est toujours gratuit. On ne fait que ce dont on a envie tous les deux.'))
     : h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Joueurs'), h('span', { class: 'count' }, `${n}`)),
-      h('form', { class: 'row', onsubmit: addPlayer },
-        h('input', { id: 'name-input', class: 'name-field', type: 'text', placeholder: 'Prénom', maxlength: '20', autocomplete: 'off', autocapitalize: 'words', enterkeyhint: 'done' }),
-        h('button', { class: 'btn add', type: 'submit' }, 'Ajouter')),
-      n ? h('div', { class: 'chips' }, S.players.map((p, i) =>
-            h('span', { class: 'chip' }, p,
-              h('button', { 'aria-label': `Retirer ${p}`, onclick: () => { S.players.splice(i, 1); go(); } }, '×'))))
+      h('form', { onsubmit: addPlayer },
+        h('div', { class: 'row' },
+          h('input', { id: 'name-input', class: 'name-field', type: 'text', placeholder: 'Prénom', maxlength: '20', autocomplete: 'off',
+            autocapitalize: 'words', enterkeyhint: 'done', value: newPlayer.name,
+            oninput: (e) => { newPlayer.name = e.target.value; } }),
+          h('button', { class: 'btn add', type: 'submit' }, 'Ajouter')),
+        genderSeg(newPlayer.g, (v) => { newPlayer.g = v; })),
+      n ? h('div', { class: 'chips' }, S.players.map((p, i) => {
+            const gg = S.genders[p.toLowerCase()];
+            return h('span', { class: `chip${gg ? '' : ' warn'}` },
+              h('button', { class: 'gtag', 'aria-label': `Changer le genre de ${p}`,
+                onclick: () => { S.genders[p.toLowerCase()] = gg === 'h' ? 'f' : 'h'; go(); } }, gg === 'h' ? 'H' : gg === 'f' ? 'F' : '?'),
+              p,
+              h('button', { 'aria-label': `Retirer ${p}`, onclick: () => { S.players.splice(i, 1); go(); } }, '×'));
+          }))
         : h('p', { class: 'hint' }, 'Ajoutez au moins deux joueurs. Passez le téléphone à chaque tour.')),
 
     h('section', null,
@@ -464,6 +525,7 @@ function viewSetup() {
       h('button', { class: 'btn primary big', disabled: !canStart,
         onclick: () => {
           if (flirt && !duoReady()) return;
+          if (!flirt && missing.length) { toast(`Homme ou femme ? Touchez le « ? » de ${missing[0]}`); return; }
           if (S.game && S.game.active && !confirm('Une partie est en cours. En lancer une nouvelle ?')) return;
           startGame();
         } }, 'Distribuer les cartes'),
@@ -674,7 +736,8 @@ function viewGame() {
       const chosen = g.players[g.pick];
       const other = g.players[g.pick === 0 ? 1 : 0];
       body.push(h('p', { class: 'verdict' }, h('strong', null, chosen.name),
-        flirt ? ` est désigné·e. ${other.name} peut réclamer un baiser en gage.` : ' est désigné·e. 30 secondes pour se justifier !'));
+        ` est ${accord(chosen.g, 'désigné', 'désignée', 'désigné·e')}. `
+        + (flirt ? `${other.name} peut réclamer un baiser en gage.` : '30 secondes pour se justifier !')));
       actions = h('button', { class: 'btn primary', onclick: endTurn }, 'Carte suivante');
     } else {
       body.push(h('p', { class: 'kicker bottom' }, flirt ? 'Au 3, pointez l\'un de vous deux.' : 'Au 3, tout le monde pointe quelqu\'un du doigt.'));
@@ -841,6 +904,8 @@ function viewEnd() {
   S = freshState();
   S.players = ['Mathys', 'Clara', 'Lucas', 'Inès'];
   S.duo = ['Mathys', 'Clara'];
+  S.genders = { mathys: 'h', clara: 'f', lucas: 'h', 'inès': 'f' };
+  S.duoG = ['h', 'f'];
   S.settings.level = Number(q.get('level')) || 2;
   if (q.get('mode') === 'flirt') S.settings.mode = 'flirt';
   if (q.has('mine')) {

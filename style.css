@@ -56,6 +56,15 @@ section { margin-top: 26px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; border: 2px solid var(--ink); padding: 4px 2px 4px 12px; font-weight: 600; background: var(--white); }
 .chip button { width: 32px; height: 32px; font-size: 20px; line-height: 1; color: var(--muted); }
+.chip .gtag { width: 26px; height: 26px; font-size: 13px; font-weight: 800; color: var(--paper); background: var(--ink); margin-left: -6px; }
+.chip.warn { border-color: #b91c1c; }
+.chip.warn .gtag { background: #b91c1c; }
+.seg.gender { margin-top: 8px; }
+.seg.gender button { padding: 9px 4px; font-size: 14px; }
+.duo { align-items: flex-start; }
+.duo .amp { margin-top: 10px; }
+.duo-col { flex: 1; min-width: 0; }
+.duo-col .name-field { width: 100%; }
 
 .toggle { display: flex; align-items: stretch; gap: 12px; width: 100%; border: 2px solid var(--ink); margin-top: 8px; text-align: left; background: var(--white); padding: 0 12px 0 0; }
 .toggle .bar { width: 10px; background: var(--cat); flex: none; }
