@@ -165,6 +165,28 @@ const FLIRT = {
     [3, "Toutes les actions se font les yeux fermés.", 2],
     [3, "Pacte : à la fin de la partie, le perdant offre un massage au gagnant.", 1],
   ],
+
+  // Gages : proposés après une carte passée. Les faire rapporte +1, les refuser ne coûte rien.
+  gage: [
+    [1, "Couvre {o} de compliments pendant 30 secondes."],
+    [1, "Fais un bisou sur chaque joue et sur le nez de {o}."],
+    [1, "Sers d'oreiller à {o} jusqu'à ton prochain tour."],
+    [1, "Chante une sérénade à {o}, en le ou la regardant dans les yeux."],
+    [1, "Fais un câlin d'une minute à {o}, sans parler."],
+    [2, "Masse les pieds de {o} pendant une minute."],
+    [2, "Laisse {o} t'embrasser où il ou elle veut, sauf sur la bouche."],
+    [2, "Embrasse {o} pendant 15 secondes sans t'arrêter."],
+    [2, "Donne 10 baisers à {o}, à 10 endroits différents."],
+    [2, "Reste dans les bras de {o} jusqu'à ton prochain tour."],
+    [2, "Retire un accessoire en musique, le plus lentement possible."],
+    [3, "Retire un vêtement, choisi par {o}."],
+    [3, "Ferme les yeux : {o} a 30 secondes pour te faire frissonner, comme il ou elle veut."],
+    [3, "Masse {o} pendant 3 minutes, là où il ou elle le demande."],
+    [3, "Embrasse {o} partout sur le visage et le cou pendant 30 secondes."],
+    [3, "Jusqu'à ton prochain tour, tu obéis à {o}, dans la limite de ce que tu acceptes."],
+    [3, "Danse pour {o} pendant une chanson entière, de la façon la plus séduisante possible."],
+    [3, "Enlève une pièce de tes vêtements… avec l'aide de {o}."],
+  ],
 };
 
 // Dé du flirt : un geste + un endroit + une durée, tirés au hasard selon le niveau.

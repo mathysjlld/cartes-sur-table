@@ -23,7 +23,7 @@ const FLIRT_CAT = {
 };
 const WEIGHT = { question: 1, action: 1, debat: 0.6, vote: 0.7, de: 0.6, twist: 0.35 };
 // Catégories où l'on peut écrire ses propres cartes (pas les twists : ils ont une durée et des effets)
-const CUSTOM_CATS = { soiree: ['question', 'action', 'debat', 'vote'], flirt: ['question', 'action', 'vote'] };
+const CUSTOM_CATS = { soiree: ['question', 'action', 'debat', 'vote', 'gage'], flirt: ['question', 'action', 'vote', 'gage'] };
 const MAX_CUSTOM = 300;
 const LEVELS_FLIRT = [
   { label: 'Doux',     desc: 'Romantique et complice.' },
@@ -45,7 +45,7 @@ function freshState() {
     settings: {
       mode: 'soiree',
       cats: { question: true, action: true, debat: true, vote: true, de: true, twist: true },
-      level: 1, jokers: 2, rounds: 10,
+      level: 1, jokers: 2, rounds: 10, gages: true,
     },
     game: null,
   };
@@ -61,6 +61,7 @@ function loadState() {
       if (!Array.isArray(s.custom)) s.custom = [];
       if (!s.seen || typeof s.seen !== 'object') s.seen = {};
       if (s.settings.cats.de === undefined) s.settings.cats.de = true;
+      if (s.settings.gages === undefined) s.settings.gages = true;
       // Parties lancées avant les identifiants de cartes : on les abandonne proprement
       if (s.game && s.game.card && s.game.card.id === undefined) { s.game = null; s.screen = 'setup'; }
       return s;
@@ -129,7 +130,7 @@ const cur = () => G().turn % G().players.length;
 const hasFx = (fx) => G().rules.some((r) => r.fx === fx);
 
 const isFlirt = (g) => (g || G()).settings.mode === 'flirt';
-const catInfo = (cat, flirt) => (flirt ? FLIRT_CAT[cat] : CAT[cat]);
+const catInfo = (cat, flirt) => (cat === 'gage' ? { label: 'Gage' } : flirt ? FLIRT_CAT[cat] : CAT[cat]);
 
 // Identifiant stable d'une carte intégrée = empreinte de son texte (survit aux ajouts et réordonnancements).
 function hash(s) {
@@ -244,12 +245,15 @@ function finish() {
 
 function passTurn() {
   const g = G(), c = cur(), p = g.players[c];
+  if (g.step === 'gage') return;
   // En flirt, dire non ne coûte jamais rien : le consentement n'est pas un enjeu de points.
-  if (isFlirt(g)) { toast('Carte passée, sans souci'); return endTurn(); }
+  // Le gage proposé est lui aussi refusable gratuitement.
+  if (isFlirt(g)) {
+    if (g.settings.gages) return startGage();
+    toast('Carte passée, sans souci');
+    return endTurn();
+  }
   if (hasFx('frozen')) return;
-  if (hasFx('invert')) { addPoints(c, 1); toast(`${p.name} passe… et gagne 1 point`); }
-  else if (p.jokers > 0) { p.jokers--; toast(`Joker utilisé — reste ${p.jokers}`); }
-  else { addPoints(c, -1); toast(`${p.name} passe : −1 point`); }
   for (const r of g.rules) {
     if (r.fx === 'link' && r.pair.includes(c)) {
       const other = r.pair[0] === c ? r.pair[1] : r.pair[0];
@@ -257,7 +261,18 @@ function passTurn() {
       toast(`Liés : ${g.players[other].name} perd aussi 1 point`);
     }
   }
+  if (hasFx('invert')) { addPoints(c, 1); toast(`${p.name} passe… et gagne 1 point`); }
+  else if (p.jokers > 0) { p.jokers--; toast(`Joker utilisé — reste ${p.jokers}`); }
+  else if (g.settings.gages) return startGage();
+  else { addPoints(c, -1); toast(`${p.name} passe : −1 point`); }
   endTurn();
+}
+
+function startGage() {
+  const g = G();
+  g.gage = takeFromDeck('gage');
+  g.step = 'gage';
+  go();
 }
 
 /* ---------- Rendu ---------- */
@@ -407,7 +422,14 @@ function viewSetup() {
       h('div', { class: 'opt' }, h('span', null, 'Tours de table'),
         h('div', { class: 'seg small' }, [[5, '5'], [10, '10'], [0, '∞']].map(([v, l]) =>
           h('button', { 'aria-pressed': String(st.rounds === v), onclick: () => { st.rounds = v; go(); } }, l)))),
-      flirt ? null : h('p', { class: 'hint' }, 'Un joker permet de passer sans perdre de point. Sans joker, passer coûte 1 point.')),
+      h('div', { class: 'opt' }, h('span', null, 'Gages'),
+        h('div', { class: 'seg small' }, [[true, 'Oui'], [false, 'Non']].map(([v, l]) =>
+          h('button', { 'aria-pressed': String(st.gages === v), onclick: () => { st.gages = v; go(); } }, l)))),
+      h('p', { class: 'hint' }, flirt
+        ? (st.gages ? 'Après une carte passée, un gage est proposé : +1 si tu le fais, et tu peux toujours le passer aussi.' : 'Passer une carte est gratuit.')
+        : (st.gages
+          ? 'Un joker permet de passer tranquille. Sans joker, passer = un gage. Le refuser coûte 2 points.'
+          : 'Un joker permet de passer sans perdre de point. Sans joker, passer coûte 1 point.'))),
 
     h('footer', { class: 'footer' },
       h('button', { class: 'btn primary big', disabled: !canStart,
@@ -445,7 +467,7 @@ function viewGame() {
           h('span', { class: 'left' }, ` (encore ${Math.ceil(r.left / n)} tour${Math.ceil(r.left / n) > 1 ? 's' : ''})`))))
     : null;
 
-  const dealKey = `${card.seq}${card.rerolled ? 'r' : ''}`;
+  const dealKey = `${card.seq}${card.rerolled ? 'r' : ''}${g.step === 'gage' ? 'g' : ''}`;
   const animate = dealKey !== lastDealt;
   lastDealt = dealKey;
 
@@ -456,11 +478,26 @@ function viewGame() {
     let label;
     if (hasFx('invert')) label = 'Passer (+1)';
     else if (me.jokers > 0) label = `Joker (${me.jokers})`;
-    else label = 'Passer (−1)';
+    else label = g.settings.gages ? 'Passer (gage)' : 'Passer (−1)';
     return h('button', { class: 'btn', onclick: passTurn }, label);
   };
 
-  if (card.cat !== 'de' && !data) {
+  if (g.step === 'gage') {
+    const gc = cardById(g.settings.mode, 'gage', g.gage);
+    body = [
+      h('p', { class: 'kicker' }, flirt ? 'Carte passée… un gage, seulement si tu en as envie' : `${me.name} passe sans joker : gage !`),
+      h('p', { class: 'text' }, gc ? fillText(gc.text, card) : 'Gage introuvable.'),
+    ];
+    actions = flirt
+      ? h('div', { class: 'split' },
+          h('button', { class: 'btn', onclick: () => { toast('Gage passé, sans souci'); endTurn(); } }, 'Passer aussi'),
+          h('button', { class: 'btn primary', onclick: () => { addPoints(c, 1); toast(`+1 pour ${me.name}`); endTurn(); } }, 'Gage fait  +1'))
+      : h('div', { class: 'split' },
+          h('button', { class: 'btn', onclick: () => { addPoints(c, -2); toast(`${me.name} refuse : −2 points`); endTurn(); } }, 'Refuser  −2'),
+          h('button', { class: 'btn primary', onclick: () => { toast('Gage relevé, respect'); endTurn(); } }, 'Gage fait'));
+  }
+
+  else if (card.cat !== 'de' && !data) {
     // Carte perso supprimée pendant la partie
     body = [h('p', { class: 'text' }, 'Cette carte a été supprimée.')];
     actions = h('button', { class: 'btn primary', onclick: () => { drawCard(true); go(); } }, 'Autre carte');
@@ -579,8 +616,8 @@ function viewGame() {
 
   return h('main', { class: `game${flirt ? ' flirt' : ''}` },
     top, rules,
-    h('article', { class: `card${animate ? ' deal' : ''}`, style: `--cat: var(--c-${card.cat})` },
-      h('div', { class: 'kind' }, h('span', null, catInfo(card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
+    h('article', { class: `card${animate ? ' deal' : ''}`, style: `--cat: var(--c-${g.step === 'gage' ? 'gage' : card.cat})` },
+      h('div', { class: 'kind' }, h('span', null, catInfo(g.step === 'gage' ? 'gage' : card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
       body),
     h('div', { class: 'actions' }, actions));
 }
@@ -599,6 +636,7 @@ function viewCustom() {
     action: flirt ? 'Ex. : Fais un câlin de 20 secondes à {autre}.' : 'Ex. : Imite {autre} au réveil.',
     debat: 'Ex. : Le ketchup va avec tout.',
     vote: flirt ? 'Ex. : Qui de nous deux ronfle le plus ?' : 'Ex. : Qui finira prof ?',
+    gage: flirt ? 'Ex. : Prépare le petit-déjeuner de {autre} demain.' : 'Ex. : Fais la vaisselle de toute la soirée.',
   };
   // Dans le champ, on écrit {joueur} et {autre} (lisible) ; on stocke {p} et {o}.
   const show = (t) => t.replace(/\{p\}/g, '{joueur}').replace(/\{o\}/g, '{autre}');
@@ -731,6 +769,11 @@ function viewEnd() {
     const pick = all.find((c) => /\{o\}|\{p\}/.test(c.text) && cat !== 'debat') || all[0];
     S.game.card.cat = cat;
     S.game.card.id = pick.id;
+  }
+  if (q.has('gage')) {
+    const all = pool(S.settings.mode, 'gage', S.settings.level).filter((c) => c.lvl === S.settings.level);
+    S.game.gage = (all.find((c) => /\{o\}/.test(c.text)) || all[0]).id;
+    S.game.step = 'gage';
   }
   if (q.has('rule')) S.game.rules.push({ text: 'Les actions rapportent double.', left: 8, fx: 'double', pair: [0, 1] });
   if (q.has('scores')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); overlay = 'scores'; }

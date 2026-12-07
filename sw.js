@@ -1,6 +1,6 @@
 // Service worker : met le jeu en cache pour qu'il marche hors ligne.
 // Incrémenter CACHE à chaque mise à jour des fichiers.
-const CACHE = 'cartes-v3';
+const CACHE = 'cartes-v4';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './cards.js', './flirt.js', './manifest.webmanifest',
   './icon-180.png', './icon-192.png', './icon-512.png'];
 
