@@ -18,8 +18,13 @@ const FLIRT_CAT = {
   question: { label: 'Question', desc: 'Confidences et souvenirs. +1 point' },
   action:   { label: 'Action',   desc: 'Gestes, baisers, défis. +2 points' },
   vote:     { label: 'Qui de nous deux', desc: 'Au 3, pointez l\'un de vous deux' },
+  de:       { label: 'Dé du flirt', desc: 'Geste, endroit, durée : le hasard décide. +2 points' },
   twist:    { label: 'Twist',    desc: 'Des règles douces… ou pas' },
 };
+const WEIGHT = { question: 1, action: 1, debat: 0.6, vote: 0.7, de: 0.6, twist: 0.35 };
+// Catégories où l'on peut écrire ses propres cartes (pas les twists : ils ont une durée et des effets)
+const CUSTOM_CATS = { soiree: ['question', 'action', 'debat', 'vote'], flirt: ['question', 'action', 'vote'] };
+const MAX_CUSTOM = 300;
 const LEVELS_FLIRT = [
   { label: 'Doux',     desc: 'Romantique et complice.' },
   { label: 'Complice', desc: 'Ça se rapproche…' },
@@ -35,9 +40,11 @@ function freshState() {
     screen: 'setup',
     players: [],
     duo: ['', ''],
+    custom: [],   // cartes perso : { id, mode, cat, lvl, text }
+    seen: {},     // cartes déjà tirées, d'une partie à l'autre : { 'soiree:question': [id, …] }
     settings: {
       mode: 'soiree',
-      cats: { question: true, action: true, debat: true, vote: true, twist: true },
+      cats: { question: true, action: true, debat: true, vote: true, de: true, twist: true },
       level: 1, jokers: 2, rounds: 10,
     },
     game: null,
@@ -51,6 +58,11 @@ function loadState() {
       // Sauvegardes d'avant le mode flirt
       if (!s.settings.mode) s.settings.mode = 'soiree';
       if (!Array.isArray(s.duo) || s.duo.length !== 2) s.duo = ['', ''];
+      if (!Array.isArray(s.custom)) s.custom = [];
+      if (!s.seen || typeof s.seen !== 'object') s.seen = {};
+      if (s.settings.cats.de === undefined) s.settings.cats.de = true;
+      // Parties lancées avant les identifiants de cartes : on les abandonne proprement
+      if (s.game && s.game.card && s.game.card.id === undefined) { s.game = null; s.screen = 'setup'; }
       return s;
     }
   } catch (e) { /* état corrompu : on repart de zéro */ }
@@ -117,38 +129,84 @@ const cur = () => G().turn % G().players.length;
 const hasFx = (fx) => G().rules.some((r) => r.fx === fx);
 
 const isFlirt = (g) => (g || G()).settings.mode === 'flirt';
-const deckOf = (g) => (isFlirt(g) ? FLIRT : CARDS);
 const catInfo = (cat, flirt) => (flirt ? FLIRT_CAT[cat] : CAT[cat]);
+
+// Identifiant stable d'une carte intégrée = empreinte de son texte (survit aux ajouts et réordonnancements).
+function hash(s) {
+  let x = 5381;
+  for (let i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0;
+  return 'b' + (x >>> 0).toString(36);
+}
+
+// Toutes les cartes d'une catégorie jusqu'à un niveau : intégrées + perso.
+function pool(mode, cat, level) {
+  const base = (mode === 'flirt' ? FLIRT : CARDS)[cat] || [];
+  const out = base.filter((c) => c[0] <= level)
+    .map((c) => ({ id: hash(c[1]), lvl: c[0], text: c[1], turns: c[2], fx: c[3] }));
+  for (const c of S.custom) {
+    if (c.mode === mode && c.cat === cat && c.lvl <= level) out.push({ id: c.id, lvl: c.lvl, text: c.text, custom: true });
+  }
+  return out;
+}
+const cardById = (mode, cat, id) => pool(mode, cat, 3).find((c) => c.id === id) || null;
+
+// Cartes jamais vues pour un mode et un niveau (affiché sur l'accueil)
+function unseenCount(mode, level) {
+  const st = S.settings;
+  return Object.keys(mode === 'flirt' ? FLIRT_CAT : CAT)
+    .filter((c) => c !== 'de' && st.cats[c])
+    .reduce((t, c) => {
+      const seen = new Set(S.seen[`${mode}:${c}`] || []);
+      return t + pool(mode, c, level).filter((x) => !seen.has(x.id)).length;
+    }, 0);
+}
 
 function addPoints(i, n) { G().players[i].score += n; }
 
 function availableCats(noTwist) {
   const g = G();
   const flirt = isFlirt(g);
-  return Object.keys(CAT).filter((c) =>
+  return Object.keys(flirt ? FLIRT_CAT : CAT).filter((c) =>
     g.settings.cats[c] &&
-    (!flirt || FLIRT_CAT[c]) &&
     (c !== 'vote' || flirt || g.players.length >= 3) &&
     (c !== 'twist' || (!noTwist && g.turn > 0 && g.rules.length < 2))
   );
 }
 
+// Pioche : on prend d'abord les cartes jamais vues (d'une partie à l'autre).
+// Quand tout le niveau a été vu, on remet ce niveau à zéro.
 function takeFromDeck(cat) {
   const g = G();
+  const key = `${g.settings.mode}:${cat}`;
   if (!g.decks[cat] || g.decks[cat].length === 0) {
-    const idx = deckOf(g)[cat].map((c, i) => [c[0], i]).filter(([lvl]) => lvl <= g.settings.level).map(([, i]) => i);
-    g.decks[cat] = shuffle(idx);
+    const all = pool(g.settings.mode, cat, g.settings.level).map((c) => c.id);
+    const seen = new Set(S.seen[key] || []);
+    let fresh = all.filter((id) => !seen.has(id));
+    if (fresh.length === 0) {
+      const inLevel = new Set(all);
+      S.seen[key] = (S.seen[key] || []).filter((id) => !inLevel.has(id));
+      fresh = all;
+    }
+    g.decks[cat] = shuffle(fresh);
   }
-  return g.decks[cat].pop();
+  const id = g.decks[cat].pop();
+  (S.seen[key] = S.seen[key] || []).push(id);
+  return id;
+}
+
+function rollDice(level) {
+  const pick = (list) => { const ok = list.map((x, i) => [x[0], i]).filter(([l]) => l <= level); return ok[rand(ok.length)][1]; };
+  return [pick(DICE.geste), pick(DICE.endroit), pick(DICE.duree)];
 }
 
 function drawCard(noTwist) {
   const g = G();
   const cats = availableCats(noTwist);
-  const cat = weighted(cats.map((c) => [c, CAT[c].weight * (c === g.lastCat ? 0.5 : 1)]));
+  const cat = weighted(cats.map((c) => [c, WEIGHT[c] * (c === g.lastCat ? 0.5 : 1)]));
   const c = cur();
   const others = g.players.map((_, i) => i).filter((i) => i !== c);
-  g.card = { cat, idx: takeFromDeck(cat), cur: c, o: others[rand(others.length)], seq: (g.card ? g.card.seq : 0) + 1 };
+  g.card = { cat, id: cat === 'de' ? null : takeFromDeck(cat), cur: c, o: others[rand(others.length)], seq: (g.card ? g.card.seq : 0) + 1 };
+  if (cat === 'de') { g.card.dice = rollDice(g.settings.level); g.card.rerolled = false; }
   g.step = 'card';
   g.pick = null;
   g.lastCat = cat;
@@ -211,6 +269,7 @@ function render() {
   let view;
   if (S.screen === 'game' && S.game && S.game.active) view = viewGame();
   else if (S.screen === 'end' && S.game) view = viewEnd();
+  else if (S.screen === 'custom') view = viewCustom();
   else { S.screen = 'setup'; view = viewSetup(); }
   app.replaceChildren(view);
   if (overlay === 'scores' && S.screen === 'game') app.append(viewScores());
@@ -237,9 +296,11 @@ function viewSetup() {
   const n = S.players.length;
   const levels = flirt ? LEVELS_FLIRT : LEVELS;
   const playable = flirt
-    ? ['question', 'action', 'vote'].some((c) => st.cats[c])
+    ? ['question', 'action', 'vote', 'de'].some((c) => st.cats[c])
     : ['question', 'action', 'debat'].some((c) => st.cats[c]) || (st.cats.vote && n >= 3);
   const canStart = (flirt || n >= 2) && playable;
+  const myCount = S.custom.filter((c) => c.mode === st.mode).length;
+  const fresh = unseenCount(st.mode, st.level);
 
   // Mode flirt : les deux prénoms sont vérifiés au clic (les champs ne re-rendent pas l'écran pour garder le clavier ouvert)
   function duoReady() {
@@ -316,10 +377,27 @@ function viewSetup() {
           h('span', { class: 'box' })))),
 
     h('section', null,
+      h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Mes cartes'), h('span', { class: 'count' }, String(myCount))),
+      h('button', { class: 'btn', onclick: () => { S.screen = 'custom'; go(); } },
+        myCount ? 'Gérer mes cartes' : '+ Écrire mes propres cartes'),
+      h('p', { class: 'hint' }, myCount
+        ? `${myCount} carte${myCount > 1 ? 's' : ''} perso mélangée${myCount > 1 ? 's' : ''} au paquet ${flirt ? 'À deux' : 'Soirée'}.`
+        : 'Vos questions, vos défis, vos private jokes. Ils restent sur ce téléphone.')),
+
+    h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Intensité')),
       h('div', { class: 'seg' }, levels.map((l, i) =>
         h('button', { 'aria-pressed': String(st.level === i + 1), onclick: () => { st.level = i + 1; go(); } }, l.label))),
-      h('p', { class: 'hint' }, levels[st.level - 1].desc)),
+      h('p', { class: 'hint' }, levels[st.level - 1].desc),
+      h('p', { class: 'hint fresh' },
+        h('b', null, String(fresh)), ` carte${fresh > 1 ? 's' : ''} jamais vue${fresh > 1 ? 's' : ''} à ce niveau. `,
+        S.seen && Object.keys(S.seen).some((k) => k.startsWith(st.mode + ':') && S.seen[k].length)
+          ? h('button', { class: 'link', onclick: () => {
+              if (!confirm('Remettre toutes les cartes de ce mode comme jamais vues ?')) return;
+              for (const k of Object.keys(S.seen)) if (k.startsWith(st.mode + ':')) delete S.seen[k];
+              go();
+            } }, 'Tout revoir')
+          : null)),
 
     h('section', null,
       h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Partie')),
@@ -349,7 +427,8 @@ function viewGame() {
   const me = g.players[c];
   const n = g.players.length;
   const flirt = isFlirt(g);
-  const data = deckOf(g)[card.cat][card.idx];
+  const found = card.cat === 'de' ? null : cardById(g.settings.mode, card.cat, card.id);
+  const data = found ? [found.lvl, found.text, found.turns, found.fx] : null;
   const round = Math.floor(g.turn / n) + 1;
 
   const top = h('div', { class: 'top' },
@@ -366,8 +445,9 @@ function viewGame() {
           h('span', { class: 'left' }, ` (encore ${Math.ceil(r.left / n)} tour${Math.ceil(r.left / n) > 1 ? 's' : ''})`))))
     : null;
 
-  const animate = card.seq !== lastDealt;
-  lastDealt = card.seq;
+  const dealKey = `${card.seq}${card.rerolled ? 'r' : ''}`;
+  const animate = dealKey !== lastDealt;
+  lastDealt = dealKey;
 
   let body, actions;
   const pass = () => {
@@ -380,11 +460,52 @@ function viewGame() {
     return h('button', { class: 'btn', onclick: passTurn }, label);
   };
 
-  if (card.cat === 'question') {
+  if (card.cat !== 'de' && !data) {
+    // Carte perso supprimée pendant la partie
+    body = [h('p', { class: 'text' }, 'Cette carte a été supprimée.')];
+    actions = h('button', { class: 'btn primary', onclick: () => { drawCard(true); go(); } }, 'Autre carte');
+  }
+
+  else if (card.cat === 'question') {
+    const pts = hasFx('doubleq') ? 2 : 1;
     body = [h('p', { class: 'text' }, fillText(data[1], card))];
     actions = h('div', { class: 'split' },
       pass(),
-      h('button', { class: 'btn primary', onclick: () => { addPoints(c, 1); toast(`+1 pour ${me.name}`); endTurn(); } }, 'Répondu  +1'));
+      h('button', { class: 'btn primary', onclick: () => { addPoints(c, pts); toast(`+${pts} pour ${me.name}`); endTurn(); } }, `Répondu  +${pts}`));
+  }
+
+  else if (card.cat === 'de') {
+    const other = g.players[card.o];
+    const faces = [['Geste', DICE.geste], ['Où', DICE.endroit], ['Combien', DICE.duree]];
+    const tiles = faces.map(([label, list], k) => {
+      const v = h('b', null, list[card.dice[k]][1]);
+      return { el: h('div', { class: 'die' }, h('small', null, label), v), v, list, k };
+    });
+    const sentence = h('p', { class: 'dice-sentence' },
+      `${DICE.geste[card.dice[0]][1]} ${DICE.endroit[card.dice[1]][1]} de `, h('strong', null, other.name),
+      ` pendant ${DICE.duree[card.dice[2]][1]}.`);
+    body = [h('p', { class: 'kicker' }, 'Le hasard décide'), h('div', { class: 'dice' }, tiles.map((t) => t.el)), sentence];
+    // Petite animation de lancer : les faces défilent puis se posent sur le vrai tirage
+    if (animate) {
+      sentence.style.opacity = '0';
+      let ticks = 0;
+      timerId = setInterval(() => {
+        ticks++;
+        for (const t of tiles) {
+          const ok = t.list.filter((x) => x[0] <= g.settings.level);
+          t.v.textContent = ticks >= 9 + t.k * 3 ? t.list[card.dice[t.k]][1] : ok[rand(ok.length)][1];
+        }
+        if (ticks >= 15) { clearInterval(timerId); timerId = null; sentence.style.opacity = '1'; }
+      }, 70);
+    }
+    const pts = hasFx('double') ? 4 : 2;
+    actions = h('div', null,
+      h('div', { class: 'split' },
+        pass(),
+        h('button', { class: 'btn primary', onclick: () => { addPoints(c, pts); toast(`+${pts} pour ${me.name}`); endTurn(); } }, `Fait  +${pts}`)),
+      card.rerolled ? null : h('button', { class: 'btn ghost', onclick: () => {
+        card.dice = rollDice(g.settings.level); card.rerolled = true; go();
+      } }, 'Relancer les dés (une fois)'));
   }
 
   else if (card.cat === 'action') {
@@ -399,7 +520,7 @@ function viewGame() {
     const pro = g.players[card.cur], con = g.players[card.o];
     body = [
       h('p', { class: 'kicker' }, 'Pour ou contre ?'),
-      h('p', { class: 'text' }, data[1]),
+      h('p', { class: 'text' }, fillText(data[1], card)),
       h('div', { class: 'sides' },
         h('div', null, h('small', null, 'Pour'), h('b', null, pro.name)),
         h('div', null, h('small', null, 'Contre'), h('b', null, con.name))),
@@ -426,7 +547,7 @@ function viewGame() {
   }
 
   else if (card.cat === 'vote') {
-    body = [h('p', { class: 'text' }, data[1])];
+    body = [h('p', { class: 'text' }, fillText(data[1], card))];
     if (g.step === 'voted') {
       const chosen = g.players[g.pick];
       const other = g.players[g.pick === 0 ? 1 : 0];
@@ -462,6 +583,88 @@ function viewGame() {
       h('div', { class: 'kind' }, h('span', null, catInfo(card.cat, flirt).label), h('span', null, `n° ${String(card.seq).padStart(2, '0')}`)),
       body),
     h('div', { class: 'actions' }, actions));
+}
+
+/* ----- Mes cartes (cartes perso) ----- */
+let draft = { cat: 'question', lvl: 1, text: '' };
+
+function viewCustom() {
+  const mode = S.settings.mode, flirt = mode === 'flirt';
+  const cats = CUSTOM_CATS[mode];
+  if (!cats.includes(draft.cat)) draft.cat = 'question';
+  const levels = flirt ? LEVELS_FLIRT : LEVELS;
+  const mine = S.custom.filter((c) => c.mode === mode);
+  const examples = {
+    question: flirt ? 'Ex. : Quel est ton plus beau souvenir de vacances avec {autre} ?' : 'Ex. : Quel est le pire cadeau que {autre} t\'a fait ?',
+    action: flirt ? 'Ex. : Fais un câlin de 20 secondes à {autre}.' : 'Ex. : Imite {autre} au réveil.',
+    debat: 'Ex. : Le ketchup va avec tout.',
+    vote: flirt ? 'Ex. : Qui de nous deux ronfle le plus ?' : 'Ex. : Qui finira prof ?',
+  };
+  // Dans le champ, on écrit {joueur} et {autre} (lisible) ; on stocke {p} et {o}.
+  const show = (t) => t.replace(/\{p\}/g, '{joueur}').replace(/\{o\}/g, '{autre}');
+
+  const area = h('textarea', { id: 'custom-text', class: 'name-field area', maxlength: '200', rows: '3',
+    placeholder: examples[draft.cat], oninput: (e) => { draft.text = e.target.value; } });
+  area.value = draft.text;
+
+  const insert = (tok) => {
+    const a = document.getElementById('custom-text');
+    const s = a.selectionStart ?? a.value.length, e = a.selectionEnd ?? s;
+    a.value = (a.value.slice(0, s) + tok + a.value.slice(e)).slice(0, 200);
+    draft.text = a.value;
+    a.focus();
+    a.setSelectionRange(s + tok.length, s + tok.length);
+  };
+
+  function add() {
+    const text = draft.text.trim().replace(/\s+/g, ' ')
+      .replace(/\{joueur\}/gi, '{p}').replace(/\{autre\}/gi, '{o}').slice(0, 200);
+    if (text.length < 5) { toast('Carte trop courte'); return; }
+    if (mine.length >= MAX_CUSTOM) { toast(`${MAX_CUSTOM} cartes perso maximum`); return; }
+    if (mine.some((c) => c.cat === draft.cat && c.text.toLowerCase() === text.toLowerCase())) { toast('Cette carte existe déjà'); return; }
+    S.custom.push({ id: 'c' + Date.now().toString(36) + rand(1e6).toString(36), mode, cat: draft.cat, lvl: draft.lvl, text });
+    draft.text = '';
+    toast('Carte ajoutée au paquet');
+    go();
+  }
+
+  return h('main', { class: `custom${flirt ? ' flirt' : ''}` },
+    h('div', { class: 'top' },
+      h('div', { class: 'who' }, h('small', null, flirt ? 'Mode À deux · Flirt' : 'Mode Soirée'), 'Mes cartes'),
+      h('button', { class: 'iconbtn', onclick: () => { S.screen = 'setup'; go(); } }, 'Retour')),
+
+    h('section', null,
+      h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Nouvelle carte')),
+      h('div', { class: 'seg cats' }, cats.map((c) =>
+        h('button', { 'aria-pressed': String(draft.cat === c), onclick: () => { draft.cat = c; go(); } }, catInfo(c, flirt).label))),
+      area,
+      h('div', { class: 'tokens' },
+        h('button', { class: 'btn small', onclick: () => insert('{joueur}') }, '+ joueur qui joue'),
+        h('button', { class: 'btn small', onclick: () => insert('{autre}') }, '+ autre joueur')),
+      h('p', { class: 'hint' }, '{joueur} et {autre} seront remplacés par les prénoms pendant la partie.'),
+      h('p', { class: 'label' }, 'Intensité'),
+      h('div', { class: 'seg' }, levels.map((l, i) =>
+        h('button', { 'aria-pressed': String(draft.lvl === i + 1), onclick: () => { draft.lvl = i + 1; go(); } }, l.label))),
+      h('p', { class: 'hint' }, 'La carte sort aux parties de cette intensité et au-dessus.'),
+      h('button', { class: 'btn primary', style: 'margin-top:14px', onclick: add }, 'Ajouter au paquet')),
+
+    h('section', null,
+      h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Déjà écrites'), h('span', { class: 'count' }, String(mine.length))),
+      mine.length
+        ? cats.map((c) => {
+            const items = mine.filter((x) => x.cat === c);
+            if (!items.length) return null;
+            return h('div', { class: 'mine-group' },
+              h('div', { class: 'mine-cat' }, catInfo(c, flirt).label),
+              items.map((x) => h('div', { class: 'mine', style: `--cat: var(--c-${c})` },
+                h('span', { class: 't' }, show(x.text), h('small', null, levels[x.lvl - 1].label)),
+                h('button', { 'aria-label': 'Supprimer cette carte', onclick: () => {
+                  if (!confirm('Supprimer cette carte ?')) return;
+                  S.custom = S.custom.filter((y) => y.id !== x.id);
+                  go();
+                } }, '×'))));
+          })
+        : h('p', { class: 'hint' }, 'Aucune carte pour l\'instant. Elles sont enregistrées sur ce téléphone uniquement.')));
 }
 
 /* ----- Panneau des scores ----- */
@@ -511,15 +714,23 @@ function viewEnd() {
   S.duo = ['Mathys', 'Clara'];
   S.settings.level = Number(q.get('level')) || 2;
   if (q.get('mode') === 'flirt') S.settings.mode = 'flirt';
+  if (q.has('mine')) {
+    S.custom = [
+      { id: 'c1', mode: S.settings.mode, cat: 'question', lvl: 1, text: 'Quel est le pire cadeau que {o} t\'a fait ?' },
+      { id: 'c2', mode: S.settings.mode, cat: 'action', lvl: 2, text: 'Imite {o} au réveil.' },
+    ];
+  }
   if (q.has('setup')) return;
+  if (q.has('custom')) { S.screen = 'custom'; return; }
   startGame();
-  const deck = deckOf(S.game);
   const cat = q.get('cat');
-  if (cat && deck[cat]) {
-    const lvl = S.settings.level;
-    const withName = deck[cat].findIndex((c) => c[0] === lvl && /\{o\}|\{p\}/.test(c[1]));
+  if (cat === 'de' && S.settings.mode === 'flirt') {
+    S.game.card = { cat: 'de', id: null, cur: 0, o: 1, seq: 1, dice: rollDice(S.settings.level), rerolled: false };
+  } else if (cat && (S.settings.mode === 'flirt' ? FLIRT : CARDS)[cat]) {
+    const all = pool(S.settings.mode, cat, S.settings.level).filter((c) => c.lvl === S.settings.level);
+    const pick = all.find((c) => /\{o\}|\{p\}/.test(c.text) && cat !== 'debat') || all[0];
     S.game.card.cat = cat;
-    S.game.card.idx = withName >= 0 && cat !== 'debat' ? withName : Math.max(0, deck[cat].findIndex((c) => c[0] === lvl));
+    S.game.card.id = pick.id;
   }
   if (q.has('rule')) S.game.rules.push({ text: 'Les actions rapportent double.', left: 8, fx: 'double', pair: [0, 1] });
   if (q.has('scores')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); overlay = 'scores'; }

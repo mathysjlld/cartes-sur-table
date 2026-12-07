@@ -21,7 +21,7 @@ body {
   -webkit-user-select: none; user-select: none;
 }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-input { -webkit-user-select: text; user-select: text; }
+input, textarea { -webkit-user-select: text; user-select: text; }
 
 #app { max-width: 520px; margin: 0 auto; padding: 22px 18px 28px; min-height: 100dvh; display: flex; flex-direction: column; }
 main { display: flex; flex-direction: column; flex: 1; }
@@ -81,6 +81,30 @@ section { margin-top: 26px; }
 .duo .amp { font-family: var(--serif); font-size: 26px; color: #9f1239; flex: none; }
 .flirt .card[style*="twist"] { box-shadow: 6px 6px 0 #e8a0b4; }
 .flirt .card[style*="twist"] .kind { color: #e8a0b4; }
+
+/* ---------- Dé du flirt ---------- */
+.flirt { --c-de: #7f1d1d; }
+.dice { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.die { border: 2px solid rgba(255, 255, 255, .75); padding: 10px 8px; min-height: 84px; display: flex; flex-direction: column; justify-content: space-between; }
+.die small { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; opacity: .8; }
+.die b { font-family: var(--serif); font-size: 18px; line-height: 1.15; overflow-wrap: anywhere; }
+.dice-sentence { font-family: var(--serif); font-size: 24px; line-height: 1.25; margin-top: auto; padding-top: 18px; transition: opacity .3s; }
+.dice-sentence strong { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+/* ---------- Mes cartes ---------- */
+.custom .seg.cats button { font-size: 13px; padding: 11px 2px; }
+textarea.area { display: block; width: 100%; margin-top: 10px; resize: vertical; min-height: 92px; line-height: 1.4; }
+.tokens { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.tokens .btn.small { font-size: 14px; padding: 8px 12px; }
+.label { font-weight: 700; font-size: 14px; margin: 14px 0 6px; }
+.mine-group + .mine-group { margin-top: 14px; }
+.mine-cat { font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+.mine { display: flex; align-items: center; gap: 10px; background: var(--white); border: 2px solid var(--ink); border-left: 8px solid var(--cat); padding: 8px 4px 8px 12px; margin-top: 6px; }
+.mine .t { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.mine .t small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.mine button { width: 36px; height: 36px; font-size: 22px; color: var(--muted); flex: none; }
+.hint.fresh b { color: var(--ink); }
+.link { text-decoration: underline; text-underline-offset: 3px; font-weight: 700; color: var(--ink); font-size: 14px; }
 
 .resume { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 12px; border: 2px solid var(--ink); background: var(--white); }
 .footer { margin-top: auto; padding-top: 26px; }
