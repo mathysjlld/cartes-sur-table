@@ -209,6 +209,33 @@ const FLIRT = {
     [3, "{o} a 30 secondes pour te faire frissonner où il ou elle veut. Tu ne bouges pas."],
     [3, "{o} t'embrasse où il ou elle veut pendant une minute."],
     [3, "Trois fessées sensuelles, au rythme que choisit {o}."],
+
+    // Dettes : [niveau, texte, 'dette', rappel affiché en fin de partie]
+    [1, "Bon pour un massage : tu dois à {o} un massage de 10 minutes, huile ou crème au choix, à réclamer quand il ou elle veut d'ici dimanche soir.", 'dette', "Un massage de 10 minutes, à réclamer d'ici dimanche soir"],
+    [1, "Petit-déjeuner au lit pour {o} demain matin : une boisson chaude, quelque chose de sucré, servis avec un bisou.", 'dette', "Le petit-déjeuner au lit demain matin"],
+    [2, "Bon pour un « oui » : d'ici une semaine, {o} peut te demander une chose raisonnable, et tu dis oui sans négocier.", 'dette', "Un « oui » à une demande raisonnable, d'ici une semaine"],
+    [2, "Rendez-vous imposé : {o} choisit votre prochaine sortie (lieu, heure et ta tenue). Tu acceptes sans râler, et c'est toi qui paies.", 'dette', "La prochaine sortie, choisie par l'un et payée par l'autre"],
+    [3, "Soirée à thème : {o} choisit le thème de votre prochaine soirée à deux, ta tenue comprise. Tu t'y plies jusqu'au bout.", 'dette', "Une soirée à deux, thème et tenue imposés"],
+
+    // Privations : [niveau, texte, 'regle', durée en tours de table, rappel affiché pendant la durée]
+    [1, "Interdit de toucher {o} jusqu'à ton prochain tour, même s'il ou elle te provoque. Chaque contact te coûte un bisou à lui donner.", 'regle', 1, "{p} n'a pas le droit de toucher {o} (chaque contact = un bisou)"],
+    [1, "Pendant 2 tours, tu ne parles qu'en chuchotant, même pour lire tes cartes.", 'regle', 2, "{p} ne parle qu'en chuchotant"],
+    [2, "Yeux fermés pendant tout ton prochain tour : {o} te lit ta carte et te guide pour la faire.", 'regle', 1, "{p} joue son prochain tour les yeux fermés"],
+    [2, "Jusqu'à ton prochain tour, interdit de dire « non » : tu réponds « oui » ou « peut-être ». Le stop reste valable.", 'regle', 1, "{p} n'a pas le droit de dire « non » (le stop reste valable)"],
+    [3, "Le baiser volé : pendant 2 tours, {o} peut t'embrasser où il ou elle veut, quand il ou elle veut. Tu ne peux ni esquiver ni rendre le baiser.", 'regle', 2, "{o} peut voler des baisers à {p}, quand il ou elle veut"],
+    [3, "Bandeau prolongé : yeux bandés et mains attachées (foulard ou ceinture) jusqu'à ton prochain tour. {o} s'occupe de tout, y compris de te lire ta carte.", 'regle', 1, "{p} a les yeux bandés et les mains attachées"],
+
+    // Taquines
+    [1, "La plume : {o} te caresse le bras, la nuque puis le dos du bout des doigts pendant 30 secondes. Si tu ris ou si tu bouges, on recommence à zéro."],
+    [2, "Le glaçon : {o} fait glisser un glaçon de ta nuque jusqu'au milieu de ton dos, lentement. Interdit de frissonner… ou presque."],
+    [2, "Le souffle : yeux fermés, {o} souffle doucement de ton oreille jusqu'à ta clavicule. Tu restes parfaitement immobile."],
+    [2, "Le compte à rebours : {o} s'approche pour t'embrasser et s'arrête à un centimètre, trois fois de suite. Interdit de finir le geste."],
+    [2, "Photo souvenir : {o} te prend en photo maintenant, dans la pose de son choix. Tu valides avant qu'elle soit gardée, et elle ne quitte pas son téléphone."],
+
+    // Brûlantes
+    [3, "Fessée à l'objet : {o} choisit entre sa main, un livre ou une ceinture pliée en deux, et te donne trois coups doux. Tu comptes à voix haute."],
+    [3, "La statue : pendant une minute, tu ne bouges plus. {o} fait ce qu'il ou elle veut avec ses lèvres et ses mains, dans tes limites."],
+    [3, "Déshabillage choisi : {o} enlève lui-même ou elle-même une pièce de tes vêtements, le plus lentement possible. Tu n'as pas le droit d'aider."],
   ],
 };
 

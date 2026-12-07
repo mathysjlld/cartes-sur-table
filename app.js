@@ -48,6 +48,7 @@ function freshState() {
       level: 1, jokers: 2, rounds: 10, gages: true,
       penalites: { verre: false, sauce: false }, // en plus des −2 quand un gage est refusé (mode Soirée)
       sanctions: false, // mode À deux : sanction coquine si gage refusé, à activer ensemble
+      escalade: true,   // chaque refus rend la sanction suivante plus forte (plafonnée à l'intensité)
     },
     game: null,
   };
@@ -66,6 +67,7 @@ function loadState() {
       if (s.settings.gages === undefined) s.settings.gages = true;
       if (!s.settings.penalites) s.settings.penalites = { verre: false, sauce: false };
       if (s.settings.sanctions === undefined) s.settings.sanctions = false;
+      if (s.settings.escalade === undefined) s.settings.escalade = true;
       // Parties lancées avant les identifiants de cartes : on les abandonne proprement
       if (s.game && s.game.card && s.game.card.id === undefined) { s.game = null; s.screen = 'setup'; }
       return s;
@@ -147,7 +149,7 @@ function hash(s) {
 function pool(mode, cat, level) {
   const base = (mode === 'flirt' ? FLIRT : CARDS)[cat] || [];
   const out = base.filter((c) => c[0] <= level)
-    .map((c) => ({ id: hash(c[1]), lvl: c[0], text: c[1], turns: c[2], fx: c[3] }));
+    .map((c) => ({ id: hash(c[1]), lvl: c[0], text: c[1], turns: c[2], fx: c[3], raw: c }));
   for (const c of S.custom) {
     if (c.mode === mode && c.cat === cat && c.lvl <= level) out.push({ id: c.id, lvl: c.lvl, text: c.text, custom: true });
   }
@@ -180,11 +182,15 @@ function availableCats(noTwist) {
 
 // Pioche : on prend d'abord les cartes jamais vues (d'une partie à l'autre).
 // Quand tout le niveau a été vu, on remet ce niveau à zéro.
-function takeFromDeck(cat) {
+// exact : ne tirer que les cartes de ce niveau précis (sanction qui monte)
+function takeFromDeck(cat, exact) {
   const g = G();
   const key = `${g.settings.mode}:${cat}`;
-  if (!g.decks[cat] || g.decks[cat].length === 0) {
-    const all = pool(g.settings.mode, cat, g.settings.level).map((c) => c.id);
+  const dk = exact ? `${cat}@${exact}` : cat;
+  if (!g.decks[dk] || g.decks[dk].length === 0) {
+    let cards = pool(g.settings.mode, cat, exact || g.settings.level);
+    if (exact && cards.some((c) => c.lvl === exact)) cards = cards.filter((c) => c.lvl === exact);
+    const all = cards.map((c) => c.id);
     const seen = new Set(S.seen[key] || []);
     let fresh = all.filter((id) => !seen.has(id));
     if (fresh.length === 0) {
@@ -192,9 +198,9 @@ function takeFromDeck(cat) {
       S.seen[key] = (S.seen[key] || []).filter((id) => !inLevel.has(id));
       fresh = all;
     }
-    g.decks[cat] = shuffle(fresh);
+    g.decks[dk] = shuffle(fresh);
   }
-  const id = g.decks[cat].pop();
+  const id = g.decks[dk].pop();
   (S.seen[key] = S.seen[key] || []).push(id);
   return id;
 }
@@ -232,8 +238,8 @@ function startGame() {
   S.game = {
     active: true,
     settings: JSON.parse(JSON.stringify(S.settings)),
-    players: names.map((name) => ({ name, score: 0, jokers: S.settings.jokers })),
-    turn: 0, rules: [], decks: {}, card: null, lastCat: null,
+    players: names.map((name) => ({ name, score: 0, jokers: S.settings.jokers, refus: 0 })),
+    turn: 0, rules: [], decks: {}, card: null, lastCat: null, dettes: [],
   };
   drawCard(false);
   S.screen = 'game';
@@ -439,9 +445,14 @@ function viewSetup() {
             if (v && !st.sanctions && !confirm('Sanctions coquines (fessée sensuelle, mains attachées…) si un gage est refusé.\n\nÀ activer seulement si vous êtes d\'accord tous les deux. « Stop, on passe » restera toujours possible.')) return;
             st.sanctions = v; go();
           } }, l)))) : null,
+      flirt && st.gages && st.sanctions ? h('div', { class: 'opt' }, h('span', null, 'Sanction qui monte'),
+        h('div', { class: 'seg small' }, [[true, 'Oui'], [false, 'Non']].map(([v, l]) =>
+          h('button', { 'aria-pressed': String(st.escalade === v), onclick: () => { st.escalade = v; go(); } }, l)))) : null,
       h('p', { class: 'hint' }, flirt
         ? (!st.gages ? 'Passer une carte est gratuit.'
-          : st.sanctions ? 'Carte passée = un gage (+1). Gage refusé = une sanction coquine. « Stop, on passe » reste toujours possible.'
+          : st.sanctions ? 'Carte passée = un gage (+1). Gage refusé = une sanction coquine'
+            + (st.escalade ? ', de plus en plus forte à chaque refus (1er Doux, 2e Complice, 3e Brûlant, sans dépasser l\'intensité choisie)' : '')
+            + '. « Stop, on passe » reste toujours possible.'
           : 'Après une carte passée, un gage est proposé : +1 si tu le fais, et tu peux toujours le passer aussi.')
         : (st.gages
           ? 'Un joker permet de passer tranquille. Sans joker, passer = un gage. Le refuser coûte 2 points'
@@ -510,7 +521,14 @@ function viewGame() {
     actions = flirt
       ? h('div', { class: 'split' },
           h('button', { class: 'btn', onclick: () => {
-            if (g.settings.sanctions) { g.sanction = takeFromDeck('sanction'); g.step = 'sanction'; go(); }
+            if (g.settings.sanctions) {
+              me.refus = (me.refus || 0) + 1;
+              // Sanction qui monte : 1er refus = Doux, 2e = Complice, 3e et + = Brûlant, sans dépasser l'intensité choisie
+              g.sanctionLvl = g.settings.escalade ? Math.min(g.settings.level, me.refus) : null;
+              g.sanction = takeFromDeck('sanction', g.sanctionLvl);
+              g.step = 'sanction';
+              go();
+            }
             else { toast('Gage passé, sans souci'); endTurn(); }
           } }, g.settings.sanctions ? 'Refuser' : 'Passer aussi'),
           h('button', { class: 'btn primary', onclick: () => { addPoints(c, 1); toast(`+1 pour ${me.name}`); endTurn(); } }, 'Gage fait  +1'))
@@ -526,14 +544,30 @@ function viewGame() {
 
   else if (g.step === 'sanction') {
     const sc = cardById(g.settings.mode, 'sanction', g.sanction);
+    const raw = sc && sc.raw ? sc.raw : [];
+    const kind = raw[2];
+    const nth = me.refus || 1;
+    const extra = kind === 'dette' ? 'Dette : elle sera rappelée en fin de partie.'
+      : kind === 'regle' ? `Règle active pendant ${raw[3]} tour${raw[3] > 1 ? 's' : ''}.` : null;
     body = [
-      h('p', { class: 'kicker' }, `${me.name} refuse le gage : sanction !`),
-      h('p', { class: 'text' }, sc ? fillText(sc.text, card) : 'Sanction introuvable.'),
-      h('p', { class: 'kicker bottom' }, 'Un « stop » de l\'un de vous deux, et on passe sans discuter.'),
+      h('p', { class: 'kicker' }, `${me.name} refuse le gage : sanction !`,
+        g.sanctionLvl ? h('small', { class: 'nth' }, `${nth}${nth === 1 ? 'er' : 'e'} refus · niveau ${LEVELS_FLIRT[g.sanctionLvl - 1].label}`) : null),
+      h('p', { class: 'text' + (sc && sc.text.length > 110 ? ' long' : '') }, sc ? fillText(sc.text, card) : 'Sanction introuvable.'),
+      h('p', { class: 'kicker bottom' }, extra ? extra + ' ' : '', 'Un « stop » de l\'un de vous deux, et on passe sans discuter.'),
     ];
     actions = h('div', { class: 'split' },
       h('button', { class: 'btn', onclick: () => { toast('On passe, sans souci'); endTurn(); } }, 'Stop, on passe'),
-      h('button', { class: 'btn primary', onclick: () => { toast('Sanction reçue'); endTurn(); } }, 'Sanction reçue'));
+      h('button', { class: 'btn primary', onclick: () => {
+        const other = g.players[card.o];
+        if (kind === 'dette') {
+          (g.dettes = g.dettes || []).push({ de: me.name, a: other.name, quoi: raw[3] });
+          toast(`Dette notée : ${me.name} → ${other.name}`);
+        } else if (kind === 'regle') {
+          g.rules.push({ text: fillPlain(raw[4], card), left: raw[3] * n + 1, fx: null, pair: [card.cur, card.o] });
+          toast('Privation active');
+        } else toast('Sanction reçue');
+        endTurn();
+      } }, 'Sanction reçue'));
   }
 
   else if (g.step === 'penalty') {
@@ -789,6 +823,11 @@ function viewEnd() {
     h('p', { class: 'muted' }, winners.length > 1 ? winners.join(' et ') + ` à ${top} points` : `remporte la partie avec ${top} point${Math.abs(top) > 1 ? 's' : ''}`),
     h('ol', { class: 'ranking' }, ranked.map((p) =>
       h('li', null, h('span', null, p.name), h('b', null, String(p.score))))),
+    g.dettes && g.dettes.length ? h('section', { class: 'dettes' },
+      h('div', { class: 'section-title' }, h('span', { class: 'eyebrow' }, 'Ce que vous vous devez'), h('span', { class: 'count' }, String(g.dettes.length))),
+      g.dettes.map((d) => h('div', { class: 'dette' },
+        h('small', null, `${d.de} doit à ${d.a}`), d.quoi)),
+      h('p', { class: 'hint' }, 'Faites une capture d\'écran pour ne rien oublier.')) : null,
     h('div', { class: 'footer' },
       h('button', { class: 'btn primary big', onclick: () => { S.settings.mode = g.settings.mode; startGame(); } }, 'Rejouer'),
       h('button', { class: 'btn', style: 'margin-top:10px', onclick: () => { S.screen = 'setup'; go(); } }, 'Accueil')));
@@ -831,7 +870,10 @@ function viewEnd() {
   if (q.has('sanction')) {
     S.game.settings.sanctions = true;
     const all = pool(S.settings.mode, 'sanction', S.settings.level).filter((c) => c.lvl === S.settings.level);
-    S.game.sanction = all[all.length - 1].id;
+    const want = q.get('sanction');
+    S.game.sanction = ((want && all.find((c) => c.raw && c.raw[2] === want)) || all[all.length - 1]).id;
+    S.game.sanctionLvl = S.settings.level;
+    S.game.players[0].refus = S.settings.level;
     S.game.step = 'sanction';
   }
   if (q.has('penalty')) {
@@ -840,6 +882,11 @@ function viewEnd() {
   }
   if (q.has('rule')) S.game.rules.push({ text: 'Les actions rapportent double.', left: 8, fx: 'double', pair: [0, 1] });
   if (q.has('scores')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); overlay = 'scores'; }
+  if (q.has('dettes')) S.game.dettes = [
+    { de: 'Mathys', a: 'Clara', quoi: 'Un massage de 10 minutes, à réclamer d\'ici dimanche soir' },
+    { de: 'Clara', a: 'Mathys', quoi: 'Le petit-déjeuner au lit demain matin' },
+  ];
+  if (q.has('privation')) S.game.rules.push({ text: 'Mathys n\'a pas le droit de toucher Clara (chaque contact = un bisou)', left: 3, fx: null, pair: [0, 1] });
   if (q.has('end')) { S.game.players.forEach((p, i) => (p.score = [5, 3, 7, 2][i])); S.game.active = false; S.screen = 'end'; }
 })();
 
